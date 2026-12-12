@@ -11,8 +11,9 @@ services:
       JOOBLE_API_BASE_URL: ${JOOBLE_API_BASE_URL:-https://pl.jooble.org/api}
       JOOBLE_DAILY_REQUEST_LIMIT: ${JOOBLE_DAILY_REQUEST_LIMIT:-90}
       JOOBLE_REQUESTS_PER_REFRESH: ${JOOBLE_REQUESTS_PER_REFRESH:-20}
-      JOOBLE_KEYWORDS: ${JOOBLE_KEYWORDS:-praca}
-      JOOBLE_LOCATIONS: ${JOOBLE_LOCATIONS:-Kraków,Warszawa,Wrocław,Polska}
+      JOOBLE_KEYWORDS: ${JOOBLE_KEYWORDS:-praca,student,bez doświadczenia,dorywcza,weekend}
+      JOOBLE_LOCATIONS: ${JOOBLE_LOCATIONS:-Kraków,Warszawa,Wrocław,Poznań,Gdańsk,Łódź,Katowice,Lublin,Polska}
+      JOB_MAX_AGE_DAYS: ${JOB_MAX_AGE_DAYS:-21}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
     ports:
       - "8000:8000"

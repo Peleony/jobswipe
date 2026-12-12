@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { animate, motion, useDragControls, useMotionValue, useTransform } from 'framer-motion'
-import { ArrowUpRight, Building2, MapPin, X, Bookmark, FileText, ExternalLink } from 'lucide-react'
+import { ArrowUpRight, Building2, MapPin, X, Bookmark, FileText, ExternalLink, RotateCcw } from 'lucide-react'
 import { safeExternalUrl } from '../utils/promptBuilder'
+import { formatSalaryLabel } from '../utils/salary'
 
-const WARNING_TAGS = new Set(['kat_d', 'kat_c', 'udt', 'sanepid', 'noce_weekendy', 'prowizja_scam', 'orzeczenie'])
+const WARNING_TAGS = new Set(['kat_b', 'kat_d', 'kat_c', 'sep', 'udt', 'sanepid', 'noce_weekendy', 'prowizja_scam', 'orzeczenie'])
 const DANGER_TAGS = new Set(['brak_widelek'])
 const TAG_LABELS = {
+  kat_b: 'Wymaga kat. B',
   kat_d: 'Kat. D / autobus',
   kat_c: 'Kat. C / ciężarówka',
+  sep: 'Uprawnienia SEP',
   udt: 'Uprawnienia UDT',
   sanepid: 'Sanepid',
   noce_weekendy: 'Noce / weekendy',
@@ -33,7 +36,7 @@ function JobTags({ tags }) {
           {showAll ? 'Pokaż mniej' : `+${tags.length - 4} więcej`}
         </button>
       )}
-      {tags.length === 0 && <span className="job-tag job-tag-neutral">Bez dodatkowych oznaczeń</span>}
+      {tags.length === 0 && <span className="job-tag job-tag-neutral">Nie wykryto specjalnych wymagań</span>}
     </div>
   )
 }
@@ -62,7 +65,7 @@ function JobDetails({ job, onClose }) {
         <span className="details-city"><MapPin size={15} /> {job.city} · {job.source}</span>
         <h2 id="job-details-title">{job.title}</h2>
         <p className="details-company"><Building2 size={17} /> {job.company}</p>
-        <div className="details-salary">{job.salary?.display_label || 'Stawka nie została podana'}</div>
+        <div className="details-salary">{formatSalaryLabel(job.salary) || 'Stawka nie została podana'}</div>
         <JobTags tags={job.tags || []} />
         <div className="details-description">{job.description || 'Brak dodatkowego opisu oferty.'}</div>
         {url ? <a className="button-primary details-link" href={url} target="_blank" rel="noopener noreferrer">Otwórz ofertę <ExternalLink size={16} /></a> : <p className="unsafe-link-note">Link do oferty nie jest bezpieczny i został ukryty.</p>}
@@ -73,7 +76,7 @@ function JobDetails({ job, onClose }) {
 
 function Salary({ salary }) {
   if (!salary) return <div className="salary-pill salary-hidden">Stawka ukryta</div>
-  const amount = salary.display_label || [salary.minimum, salary.maximum].filter(Boolean).join('–')
+  const amount = formatSalaryLabel(salary)
   return (
     <div className="salary-pill">
       <strong>{amount}</strong>
@@ -174,15 +177,15 @@ function JobCard({ job }) {
   )
 }
 
-export default function SwipeDeck({ job, onSwipe, disabled }) {
+export default function SwipeDeck({ job, onSwipe, onUndo, canUndo, disabled }) {
   return (
     <div className="deck-stage">
-      {job && <SwipeCard key={job.hash} job={job} onSwipe={onSwipe} disabled={disabled} />}
+      {job && <SwipeCard key={job.hash} job={job} onSwipe={onSwipe} onUndo={onUndo} canUndo={canUndo} disabled={disabled} />}
     </div>
   )
 }
 
-function SwipeCard({ job, onSwipe, disabled }) {
+function SwipeCard({ job, onSwipe, onUndo, canUndo, disabled }) {
   const dragControls = useDragControls()
   const x = useMotionValue(0)
   const rotate = useTransform(x, [-260, 260], [-7, 7])
@@ -259,17 +262,26 @@ function SwipeCard({ job, onSwipe, disabled }) {
         animate={{ y: 0, scale: 1 }}
         transition={{ duration: 0.18 }}
       >
-        <motion.div className="swipe-overlay swipe-reject" style={{ opacity: rejectOpacity }} aria-hidden="true">ODRZUĆ</motion.div>
+        <motion.div className="swipe-overlay swipe-reject" style={{ opacity: rejectOpacity }} aria-hidden="true">NIE PASUJE</motion.div>
         <motion.div className="swipe-overlay swipe-save" style={{ opacity: saveOpacity }} aria-hidden="true">ZAPISZ</motion.div>
         <JobCard job={job} />
       </motion.article>
       <div className="deck-controls">
-        <button className="deck-action action-dismiss" type="button" disabled={disabled || swiping} onClick={() => swipe(-1)} aria-label="Odrzuć tę ofertę" aria-keyshortcuts="ArrowLeft" title="Odrzuć (←)">
-          <X size={18} aria-hidden="true" /> Odrzuć
+        <button className="deck-action action-dismiss" type="button" disabled={disabled || swiping} onClick={() => swipe(-1)} aria-label="Ta oferta nie pasuje" aria-keyshortcuts="ArrowLeft" title="Nie pasuje (←)">
+          <X size={18} aria-hidden="true" /> <span>Nie pasuje</span>
         </button>
+        {canUndo && (
+          <button className="deck-action action-undo" type="button" disabled={disabled || swiping} onClick={onUndo} aria-label="Cofnij ostatnią decyzję" title="Cofnij ostatnią decyzję">
+            <RotateCcw size={16} aria-hidden="true" /> <span>Cofnij</span>
+          </button>
+        )}
         <button className="deck-action action-save" type="button" disabled={disabled || swiping} onClick={() => swipe(1)} aria-label="Zapisz tę ofertę" aria-keyshortcuts="ArrowRight" title="Zapisz (→)">
-          <Bookmark size={17} aria-hidden="true" /> Zapisz
+          <Bookmark size={17} aria-hidden="true" /> <span>Zapisz</span>
         </button>
+      </div>
+      <div className="swipe-instructions" aria-label="Jak działa przeglądanie ofert">
+        <span><X size={13} aria-hidden="true" /> w lewo — nie pasuje, trafia do Pominiętych</span>
+        <span><Bookmark size={13} aria-hidden="true" /> w prawo — zapisz na później</span>
       </div>
     </>
   )

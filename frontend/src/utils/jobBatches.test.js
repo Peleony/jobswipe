@@ -4,7 +4,7 @@ import { filterJobsForCurrentExclusions, hasFullJobBatch, JOB_BATCH_LIMIT } from
 describe('job batches', () => {
   it('filters jobs saved or dismissed while a request was in flight', () => {
     const jobs = [{ hash: 'saved' }, { hash: 'dismissed' }, { hash: 'available' }]
-    const result = filterJobsForCurrentExclusions(jobs, [{ hash: 'saved' }], ['dismissed'])
+    const result = filterJobsForCurrentExclusions(jobs, [{ hash: 'saved' }], [{ hash: 'dismissed', title: 'Stara oferta' }])
     expect(result).toEqual([{ hash: 'available' }])
   })
 

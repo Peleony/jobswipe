@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
@@ -11,8 +12,29 @@ from ..models import RawJob
 from .base import BaseJobProvider, ProviderError
 
 
-DEFAULT_LOCATIONS = ("Kraków", "Warszawa", "Wrocław", "Polska")
+DEFAULT_LOCATIONS = ("Kraków", "Warszawa", "Wrocław", "Poznań", "Gdańsk", "Łódź", "Katowice", "Lublin", "Polska")
+DEFAULT_KEYWORDS = ("praca", "student", "bez doświadczenia", "dorywcza", "weekend")
 RESULTS_PER_PAGE = 20
+
+
+def _updated_at(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _https_url(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urlparse(value.strip())
+        return parsed.scheme == "https" and bool(parsed.hostname)
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -43,7 +65,10 @@ class JoobleProvider(BaseJobProvider):
         self.timeout = timeout
         self.client = client
         self._owned_client: httpx.AsyncClient | None = None
-        self.keywords = (keywords or os.getenv("JOOBLE_KEYWORDS", "praca")).strip() or "praca"
+        configured_keywords = keywords if keywords is not None else os.getenv("JOOBLE_KEYWORDS")
+        self.keywords = tuple(dict.fromkeys(
+            item.strip() for item in (configured_keywords or "").split(",") if item.strip()
+        )) or DEFAULT_KEYWORDS
         configured_locations = locations
         if configured_locations is None:
             configured_locations = tuple(
@@ -59,7 +84,7 @@ class JoobleProvider(BaseJobProvider):
 
     @property
     def searches(self) -> list[tuple[str, str]]:
-        return [(self.keywords, location) for location in self.locations]
+        return [(keyword, location) for keyword in self.keywords for location in self.locations]
 
     async def fetch_page(self, search: tuple[str, str], page: int) -> JooblePage:
         if not self.api_key:
@@ -122,7 +147,7 @@ class JoobleProvider(BaseJobProvider):
             )
             identities.append(json.dumps(identity, ensure_ascii=False, sort_keys=True))
             link = entry.get("link")
-            if not isinstance(link, str) or urlparse(link).scheme != "https":
+            if not _https_url(link):
                 continue
             title = entry.get("title")
             company = entry.get("company") or "Nie podano"
@@ -141,6 +166,11 @@ class JoobleProvider(BaseJobProvider):
                     description=str(entry.get("snippet") or ""),
                     source=str(entry.get("source") or "Jooble"),
                     salary_raw=str(entry["salary"]) if entry.get("salary") else None,
+                    provider_id=f"jooble:{entry['id']}" if entry.get("id") else None,
+                    source_updated_at=_updated_at(entry.get("updated")),
+                    employment_type=(
+                        entry["type"].strip() or None if isinstance(entry.get("type"), str) else None
+                    ),
                 )
             )
 

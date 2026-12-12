@@ -135,7 +135,7 @@ class RefreshService:
             self.repository.save_provider_state(provider.name, state)
             request_budget = min(per_refresh, daily_limit - requests_today)
             requests_made = fetched = received = inserted = updated = 0
-            seen_hashes: set[str] = set()
+            reported_hashes: set[str] = set()
             last_failure: str | None = None
             failure_status: str | None = None
 
@@ -215,12 +215,8 @@ class RefreshService:
                 cleaned_jobs: list[CleanJob] = []
                 if not repeated_page:
                     received += page.result_count
-                    for raw_job in page.jobs:
-                        fetched += 1
-                        cleaned = clean_job(raw_job)
-                        if cleaned.hash not in seen_hashes:
-                            seen_hashes.add(cleaned.hash)
-                            cleaned_jobs.append(cleaned)
+                    fetched += len(page.jobs)
+                    cleaned_jobs = [clean_job(raw_job) for raw_job in page.jobs]
 
                 fingerprints = list(search_state.get("fingerprints", []))
                 if page.fingerprint and not repeated_page:
@@ -240,7 +236,7 @@ class RefreshService:
                     search_state["page"] = page_number + 1
                 state["search_index"] = (selected + 1) % len(provider.searches)
                 page_inserted, page_updated = self.repository.commit_provider_page(
-                    provider.name, state, cleaned_jobs
+                    provider.name, state, cleaned_jobs, reported_hashes
                 )
                 inserted += page_inserted
                 updated += page_updated
@@ -345,6 +341,8 @@ class RefreshService:
             generic_inserted, generic_updated = self.repository.upsert_many(unique_jobs.values())
             inserted += generic_inserted
             updated += generic_updated
+            if not provider_errors and jooble_summary and jooble_summary["requests_this_refresh"]:
+                self.repository.prune_inactive(_bounded_setting("JOB_MAX_AGE_DAYS", 21, 3650))
             result = {
                 "fetched": fetched,
                 "inserted": inserted,

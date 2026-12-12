@@ -1,3 +1,5 @@
+import hashlib
+
 import pytest
 
 from backend.app.cleaner import clean_job, normalize_text
@@ -49,6 +51,12 @@ def test_industry_rules_include_practical_polish_inflections(text: str, industry
 @pytest.mark.parametrize(
     ("text", "tag"),
     [
+        ("Wymagane prawo jazdy kat. B", "kat_b"),
+        ("Prawo jazdy kategorii B mile widziane", "kat_b"),
+        ("Kategoria B i własny samochód", "kat_b"),
+        ("Wymagane uprawnienia SEP", "sep"),
+        ("Uprawnienia S.E.P. do 1 kV", "sep"),
+        ("Uprawnienia elektryczne do 1 kV", "sep"),
         ("Wymagane kat. D", "kat_d"),
         ("Prawo jazdy D i przewóz pasażerów", "kat_d"),
         ("Kierowca autobusu", "kat_d"),
@@ -95,6 +103,17 @@ def test_category_does_not_match_category_b_or_letter_inside_a_word(text: str) -
     assert "kat_c" not in clean_job(raw_job(description=text)).tags
 
 
+@pytest.mark.parametrize("text", [
+    "Umowa B2B z pełnymi benefitami",
+    "Praca przy separatorze odpadów",
+    "Kierowca z kategorią C, nie B",
+])
+def test_license_b_and_sep_rules_reject_unrelated_matches(text: str) -> None:
+    tags = clean_job(raw_job(description=text)).tags
+    assert "kat_b" not in tags
+    assert "sep" not in tags
+
+
 @pytest.mark.parametrize(
     ("text", "tag"),
     [
@@ -119,10 +138,16 @@ def test_industry_rules_require_word_or_stem_boundaries() -> None:
         ("4 500–5 500 zł/mies.", 4500, 5500, "month"),
         ("5 000 PLN miesięcznie", 5000, None, "month"),
         ("4 500–5 500", 4500, 5500, "month"),
+        ("300 zł brutto/h", 300, None, "hour"),
+        ("31 PLN/godz. netto", 31, None, "hour"),
+        ("od 6 000 zł brutto", 6000, None, "month"),
+        ("DO 8 000 zł", None, 8000, "month"),
+        ("5–7,5 tys. zł", 5000, 7500, "month"),
+        ("5.500 PLN miesięcznie", 5500, None, "month"),
     ],
 )
 def test_salary_ranges_support_polish_spacing_decimals_and_periods(
-    label: str, minimum: float, maximum: float | None, period: str
+    label: str, minimum: float | None, maximum: float | None, period: str
 ) -> None:
     salary = clean_job(raw_job(salary=label)).salary
     assert salary is not None
@@ -131,6 +156,42 @@ def test_salary_ranges_support_polish_spacing_decimals_and_periods(
     assert salary.currency == "PLN"
     assert salary.period == period
     assert salary.display_label == label
+
+
+def test_title_salary_and_escaped_snippet_are_cleaned() -> None:
+    job = clean_job(raw_job(
+        title="Pracownik — 35 zł netto/h",
+        description="&lt;b&gt;Praca&lt;/b&gt;&nbsp; od zaraz",
+    ))
+    assert job.salary is not None and job.salary.minimum == 35
+    assert job.description == "Praca od zaraz"
+
+
+def test_salary_thousands_require_pay_context_without_currency() -> None:
+    job = clean_job(raw_job(description="Wynagrodzenie: od 5 tys. miesięcznie na B2B."))
+    assert job.salary is not None and job.salary.minimum == 5000
+    assert clean_job(raw_job(description="Sieć ma ponad 5 tys. sklepów.")).salary is None
+
+
+def test_transport_words_do_not_imply_license_for_mechanics() -> None:
+    job = clean_job(raw_job(title="Mechanik autobusów i samochodów ciężarowych"))
+    assert "transport" in job.industries
+    assert {"kat_c", "kat_d"}.isdisjoint(job.tags)
+
+
+@pytest.mark.parametrize(("original", "display"), [
+    ("Wieliczka, Małopolskie", "Wieliczka"),
+    ("Stare Miasto, Wrocław", "Wrocław"),
+    ("Warszawa, Mokotów", "Warszawa"),
+    ("Remote", "Praca zdalna"),
+    ("Polska", "Polska"),
+])
+def test_city_cleanup_retains_legacy_hash(original, display) -> None:
+    raw = raw_job().model_copy(update={"city": original})
+    legacy_key = "\x1f".join(normalize_text(value) for value in (raw.title, raw.company, original))
+    job = clean_job(raw)
+    assert job.city == display
+    assert job.hash == hashlib.sha256(legacy_key.encode()).hexdigest()[:16]
 
 
 @pytest.mark.parametrize("label", [None, "", "brak widełek", "do uzgodnienia"])

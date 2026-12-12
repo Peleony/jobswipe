@@ -15,7 +15,7 @@ it('searches with filters and history hashes only and identifies a full batch', 
     tags: [], industries: [], summary: '', description: '', source: 'Jooble',
   }))
   localStorage.setItem(STORAGE_KEYS.saved, JSON.stringify([saved]))
-  localStorage.setItem(STORAGE_KEYS.dismissed, JSON.stringify([dismissed]))
+  localStorage.setItem(STORAGE_KEYS.legacyDismissed, JSON.stringify([dismissed]))
   localStorage.setItem(STORAGE_KEYS.masterCv, JSON.stringify('Prywatne CV'))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const fetchJobs = vi.fn().mockResolvedValue({ ok: true, json: async () => jobs })
@@ -34,6 +34,53 @@ it('searches with filters and history hashes only and identifies a full batch', 
       blocked_industries: [], exclude_hashes: [saved.hash, dismissed],
     })
     expect(container.querySelector('.deck-heading p').textContent).toBe('W partii: 50 · kolejna automatycznie')
+  } finally {
+    await act(() => root.unmount())
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('lets the candidate review and restore a dismissed offer', async () => {
+  const job = {
+    hash: 'abcdef0123456789', title: 'Barista', company: 'Kawiarnia Demo', city: 'Kraków',
+    url: 'https://example.org/barista', source: 'Test', summary: 'Praca przy kawie.', description: 'Praca przy kawie.',
+    tags: [], industries: [], salary: { display_label: '30 zł/h', minimum: 30, period: 'hour' },
+  }
+  localStorage.setItem(STORAGE_KEYS.introSeen, JSON.stringify(true))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [job] }))
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const tab = (label) => [...container.querySelectorAll('.nav-tab')].find((button) => button.textContent.includes(label))
+  try {
+    await act(async () => root.render(<App />))
+    expect(container.querySelector('.job-card h2').textContent).toBe('Barista')
+
+    await act(async () => {
+      container.querySelector('.action-dismiss').click()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    expect(tab('Pominięte').textContent).toContain('1')
+    expect(container.querySelector('.empty-undo')).not.toBeNull()
+
+    await act(() => container.querySelector('.empty-undo').click())
+    expect(tab('Pominięte').textContent).toContain('0')
+    expect(container.querySelector('.job-card h2').textContent).toBe('Barista')
+
+    await act(async () => {
+      container.querySelector('.action-dismiss').click()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    expect(tab('Pominięte').textContent).toContain('1')
+    await act(() => tab('Pominięte').click())
+    expect(container.querySelector('.saved-page-heading h1').textContent).toBe('Pominięte oferty')
+    expect(container.querySelector('.dismissed-card h3').textContent).toBe('Barista')
+
+    await act(() => container.querySelector('.dismissed-card .button-primary').click())
+    expect(tab('Pominięte').textContent).toContain('0')
+    await act(() => tab('Odkrywaj').click())
+    expect(container.querySelector('.job-card h2').textContent).toBe('Barista')
   } finally {
     await act(() => root.unmount())
     localStorage.clear()

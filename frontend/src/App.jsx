@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle, ArrowLeft, Bookmark, BriefcaseBusiness, ChevronRight,
-  CircleHelp, LockKeyhole, MapPin, RefreshCw, RotateCcw, SlidersHorizontal,
+  CircleHelp, LockKeyhole, MapPin, RefreshCw, RotateCcw, SlidersHorizontal, X,
 } from 'lucide-react'
+import DismissedList from './components/DismissedList'
 import FilterDrawer from './components/FilterDrawer'
 import MasterCvEditor from './components/MasterCvEditor'
 import SavedList from './components/SavedList'
@@ -10,7 +11,7 @@ import SwipeDeck from './components/SwipeDeck'
 import Toast from './components/Toast'
 import { filterJobsForCurrentExclusions, hasFullJobBatch } from './utils/jobBatches'
 import { buildCvPrompt, copyText } from './utils/promptBuilder'
-import { DEFAULT_FILTERS, normalizeDismissedHashes, normalizeFilters, normalizeSavedJobs, readStored, STORAGE_KEYS, writeStored } from './utils/storage'
+import { DEFAULT_FILTERS, normalizeDismissedJobs, normalizeFilters, normalizeSavedJobs, readStored, snapshotDismissedJob, STORAGE_KEYS, writeStored } from './utils/storage'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
@@ -42,7 +43,7 @@ export function formatRefreshNotification(result) {
 
 function FilterSummary({ filters, onEdit }) {
   const labels = {
-    kat_d: 'Kat. D', kat_c: 'Kat. C', udt: 'UDT', sanepid: 'Sanepid',
+    kat_b: 'Kat. B', kat_d: 'Kat. D', kat_c: 'Kat. C', sep: 'SEP', udt: 'UDT', sanepid: 'Sanepid',
     noce_weekendy: 'Noce / weekendy', prowizja_scam: 'Prowizja / B2B', orzeczenie: 'Orzeczenie',
     gastro: 'Gastronomia', magazyn: 'Magazyn', transport: 'Transport', sprzedaz_d2d: 'Sprzedaż D2D',
   }
@@ -56,7 +57,7 @@ function FilterSummary({ filters, onEdit }) {
         <span>{filters.city || 'Cała Polska'}</span>
       </div>
       <div className="summary-divider" />
-      <p className="summary-caption">Poza talią</p>
+      <p className="summary-caption">Ukrywam przed swipe’ami</p>
       {selected.length ? (
         <div className="summary-chips">
           {selected.slice(0, 5).map((item) => <span className="summary-chip" key={item}>{labels[item] || item}</span>)}
@@ -83,9 +84,9 @@ function PrivacyCard({ onResetHistory, dismissedCount, storageWarning }) {
       <div className="privacy-divider" />
       <p>Prompt kopiujesz do własnego AI. JobSwipe nie łączy się z żadnym modelem.</p>
       <button className="text-button history-reset" type="button" onClick={onResetHistory} disabled={!dismissedCount}>
-        <RotateCcw size={14} /> Resetuj historię odrzuceń
+        <RotateCcw size={14} /> Przywróć wszystkie pominięte
       </button>
-      <span className="history-count">{dismissedCount ? `${dismissedCount} pominiętych lokalnie` : 'Historia odrzuceń jest pusta'}</span>
+      <span className="history-count">{dismissedCount ? `${dismissedCount} pominiętych lokalnie` : 'Lista pominiętych jest pusta'}</span>
     </section>
   )
 }
@@ -104,7 +105,7 @@ function LoadingCard() {
   )
 }
 
-function NoJobs({ error, onRetry, onRefresh, onFilters, onResetHistory, dismissedCount, refreshing }) {
+function NoJobs({ error, onRetry, onRefresh, onFilters, onResetHistory, onUndo, canUndo, dismissedCount, refreshing }) {
   if (error) {
     return (
       <div className="empty-deck error-deck" role="alert">
@@ -124,15 +125,35 @@ function NoJobs({ error, onRetry, onRefresh, onFilters, onResetHistory, dismisse
         <button className="button-primary" type="button" onClick={onFilters}><SlidersHorizontal size={15} /> Zmień filtry</button>
         <button className="button-secondary" type="button" onClick={onRefresh} disabled={refreshing}><RefreshCw size={15} /> Odśwież oferty</button>
       </div>
+      {canUndo && <button className="text-button empty-undo" type="button" onClick={onUndo}><RotateCcw size={14} /> Cofnij ostatnią decyzję</button>}
       {dismissedCount > 0 && <button className="text-button" type="button" onClick={onResetHistory}>Pokaż ponownie pominięte ({dismissedCount})</button>}
     </div>
+  )
+}
+
+function IntroCard({ onClose, onFilters }) {
+  return (
+    <section className="intro-card" aria-labelledby="intro-title">
+      <button className="intro-close" type="button" onClick={onClose} aria-label="Zamknij wprowadzenie"><X size={16} /></button>
+      <div>
+        <h2 id="intro-title">Mniej scrollowania. Szybsze decyzje.</h2>
+        <p>Zaznacz swoje twarde „nie”, a JobSwipe ukryje oferty, na które i tak nie zaaplikujesz. W lewo przenosisz ofertę do pominiętych, w prawo zapisujesz ją do późniejszej aplikacji.</p>
+        <div className="intro-actions">
+          <button className="button-primary" type="button" onClick={onFilters}>Ustaw moje ograniczenia</button>
+          <span>Możesz to zmienić w każdej chwili.</span>
+        </div>
+      </div>
+    </section>
   )
 }
 
 function App() {
   const [filters, setFilters] = useState(() => normalizeFilters(readStored(STORAGE_KEYS.filters, DEFAULT_FILTERS)))
   const [saved, setSaved] = useState(() => normalizeSavedJobs(readStored(STORAGE_KEYS.saved, [])))
-  const [dismissed, setDismissed] = useState(() => normalizeDismissedHashes(readStored(STORAGE_KEYS.dismissed, [])))
+  const [dismissed, setDismissed] = useState(() => normalizeDismissedJobs(
+    readStored(STORAGE_KEYS.dismissed, readStored(STORAGE_KEYS.legacyDismissed, [])),
+  ))
+  const [introVisible, setIntroVisible] = useState(() => !readStored(STORAGE_KEYS.introSeen, false))
   const [masterCv, setMasterCv] = useState(() => readStored(STORAGE_KEYS.masterCv, ''))
   const [cvStatus, setCvStatus] = useState('Sprawdzam zapis lokalny…')
   const [activeTab, setActiveTab] = useState('discover')
@@ -149,6 +170,8 @@ function App() {
   const savedRef = useRef(saved)
   const dismissedRef = useRef(dismissed)
   const refillInFlightRef = useRef(false)
+  const lastSwipeRef = useRef(null)
+  const [canUndo, setCanUndo] = useState(false)
   savedRef.current = saved
   dismissedRef.current = dismissed
 
@@ -171,7 +194,7 @@ function App() {
 
   useEffect(() => { persist(STORAGE_KEYS.filters, filters, 'Filtry') }, [filters, persist])
   useEffect(() => { persist(STORAGE_KEYS.saved, saved, 'Zapisane oferty') }, [saved, persist])
-  useEffect(() => { persist(STORAGE_KEYS.dismissed, dismissed, 'Historia odrzuceń') }, [dismissed, persist])
+  useEffect(() => { persist(STORAGE_KEYS.dismissed, dismissed, 'Lista pominiętych') }, [dismissed, persist])
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
 
@@ -179,12 +202,14 @@ function App() {
     const controller = new AbortController()
     const loadJobs = async () => {
       refillInFlightRef.current = true
+      lastSwipeRef.current = null
+      setCanUndo(false)
       setLoading(true)
       setError('')
       setHasMore(false)
       const excluded = new Set([
         ...savedRef.current.map((job) => job.hash),
-        ...dismissedRef.current,
+        ...dismissedRef.current.map((job) => job.hash),
       ])
       try {
         const response = await fetch(`${API_BASE}/jobs/search`, {
@@ -245,13 +270,21 @@ function App() {
     setDrawerOpen(false)
   }, [])
   const closeFilterDrawer = useCallback(() => setDrawerOpen(false), [])
+  const closeIntro = useCallback(() => {
+    writeStored(STORAGE_KEYS.introSeen, true)
+    setIntroVisible(false)
+  }, [])
 
   const clearDismissed = useCallback(() => {
+    if (lastSwipeRef.current?.action === 'dismiss') {
+      lastSwipeRef.current = null
+      setCanUndo(false)
+    }
     dismissedRef.current = []
     setDismissed([])
     setJobs([])
     setReloadToken((value) => value + 1)
-    notify('Historia wyczyszczona. Zapisane oferty pozostały bez zmian.')
+    notify('Pominięte oferty wrócą do odkrywania. Zapisane oferty pozostały bez zmian.')
   }, [notify])
 
   const refreshListings = useCallback(async () => {
@@ -273,6 +306,8 @@ function App() {
 
   const handleSwipe = useCallback((action, job) => {
     setJobs((current) => current.filter((item) => item.hash !== job.hash))
+    lastSwipeRef.current = { action, job }
+    setCanUndo(true)
     if (action === 'save') {
       const nextSaved = savedRef.current.some((item) => item.hash === job.hash)
         ? savedRef.current
@@ -281,12 +316,34 @@ function App() {
       setSaved(nextSaved)
       notify('Oferta dodana do zakładki Zapisane.')
     } else {
-      const nextDismissed = dismissedRef.current.includes(job.hash)
+      const firstDismissal = dismissedRef.current.length === 0
+      const nextDismissed = dismissedRef.current.some((item) => item.hash === job.hash)
         ? dismissedRef.current
-        : [...dismissedRef.current, job.hash]
+        : [snapshotDismissedJob(job), ...dismissedRef.current]
+      dismissedRef.current = nextDismissed
+      setDismissed(nextDismissed)
+      if (firstDismissal) notify('Oferta trafiła do zakładki Pominięte.')
+    }
+  }, [notify])
+
+  const undoLastSwipe = useCallback(() => {
+    const lastSwipe = lastSwipeRef.current
+    if (!lastSwipe) return
+    lastSwipeRef.current = null
+    setCanUndo(false)
+    if (lastSwipe.action === 'save') {
+      const nextSaved = savedRef.current.filter((item) => item.hash !== lastSwipe.job.hash)
+      savedRef.current = nextSaved
+      setSaved(nextSaved)
+    } else {
+      const nextDismissed = dismissedRef.current.filter((item) => item.hash !== lastSwipe.job.hash)
       dismissedRef.current = nextDismissed
       setDismissed(nextDismissed)
     }
+    setJobs((current) => current.some((item) => item.hash === lastSwipe.job.hash)
+      ? current
+      : [lastSwipe.job, ...current])
+    notify('Cofnięto ostatnią decyzję.')
   }, [notify])
 
   const removeSaved = useCallback((job) => {
@@ -295,6 +352,32 @@ function App() {
     setSaved(nextSaved)
     notify('Oferta usunięta z zapisanych.')
   }, [notify])
+
+  const restoreDismissed = useCallback((entry) => {
+    const nextDismissed = dismissedRef.current.filter((item) => item.hash !== entry.hash)
+    dismissedRef.current = nextDismissed
+    setDismissed(nextDismissed)
+
+    if (!entry.title) {
+      setJobs([])
+      setReloadToken((value) => value + 1)
+      notify('Oferta przywrócona. Pobieramy ją ponownie do talii.')
+      return
+    }
+
+    const city = filters.city.trim().toLocaleLowerCase('pl-PL')
+    const matchesCity = !city || entry.city?.toLocaleLowerCase('pl-PL').includes(city)
+    const matchesSalary = !filters.require_salary || Boolean(entry.salary)
+    const matchesBlockedTags = !entry.tags?.some((tag) => filters.blocked_tags.includes(tag))
+    const matchesBlockedIndustries = !entry.industries?.some((industry) => filters.blocked_industries.includes(industry))
+
+    if (matchesCity && matchesSalary && matchesBlockedTags && matchesBlockedIndustries) {
+      setJobs((current) => current.some((item) => item.hash === entry.hash) ? current : [entry, ...current])
+      notify('Oferta wróciła do talii.')
+    } else {
+      notify('Oferta przywrócona, ale obecne filtry nadal ją ukrywają.')
+    }
+  }, [filters, notify])
 
   const copyJobPrompt = useCallback(async (job) => {
     try {
@@ -325,6 +408,9 @@ function App() {
           <button className={`nav-tab ${activeTab === 'saved' ? 'active' : ''}`} type="button" aria-current={activeTab === 'saved' ? 'page' : undefined} onClick={() => setActiveTab('saved')}>
             Zapisane <span className="saved-count">{saved.length}</span>
           </button>
+          <button className={`nav-tab ${activeTab === 'dismissed' ? 'active' : ''}`} type="button" aria-current={activeTab === 'dismissed' ? 'page' : undefined} onClick={() => setActiveTab('dismissed')}>
+            Pominięte <span className="saved-count">{dismissed.length}</span>
+          </button>
         </nav>
         <div className="topbar-actions">
           <span className={`privacy-status ${storageFailures.length ? 'privacy-status-warning' : ''}`}>
@@ -350,6 +436,7 @@ function App() {
           <FilterSummary filters={filters} onEdit={() => setDrawerOpen(true)} />
 
           <section className="discover-center" aria-label="Odkrywaj oferty pracy">
+            {introVisible && <IntroCard onClose={closeIntro} onFilters={() => { closeIntro(); setDrawerOpen(true) }} />}
             <div className="deck-heading">
               <div>
                 <h1>Oferty pracy</h1>
@@ -360,7 +447,7 @@ function App() {
               </button>
             </div>
             {loading ? <LoadingCard /> : frontJob ? (
-              <SwipeDeck job={frontJob} onSwipe={handleSwipe} disabled={loading} />
+              <SwipeDeck job={frontJob} onSwipe={handleSwipe} onUndo={undoLastSwipe} canUndo={canUndo} disabled={loading} />
             ) : (
               <NoJobs
                 error={error}
@@ -368,6 +455,8 @@ function App() {
                 onRefresh={refreshListings}
                 onFilters={() => setDrawerOpen(true)}
                 onResetHistory={clearDismissed}
+                onUndo={undoLastSwipe}
+                canUndo={canUndo}
                 dismissedCount={dismissCount}
                 refreshing={refreshing}
               />
@@ -390,13 +479,24 @@ function App() {
             <PrivacyCard onResetHistory={clearDismissed} dismissedCount={dismissCount} storageWarning={storageFailures.length > 0} />
           </aside>
         </main>
-      ) : (
+      ) : activeTab === 'saved' ? (
         <main className="saved-page">
           <div className="saved-page-heading">
             <h1>Zapisane oferty</h1>
             <button className="button-secondary" type="button" onClick={() => setActiveTab('discover')}><ArrowLeft size={15} /> Wróć do odkrywania</button>
           </div>
           <SavedList jobs={saved} onRemove={removeSaved} onCopy={copyJobPrompt} />
+        </main>
+      ) : (
+        <main className="saved-page">
+          <div className="saved-page-heading">
+            <div>
+              <h1>Pominięte oferty</h1>
+              <p className="page-subtitle">Nic nie znika bezpowrotnie. Przywróć ofertę, jeśli decyzja była zbyt pochopna.</p>
+            </div>
+            <button className="button-secondary" type="button" onClick={() => setActiveTab('discover')}><ArrowLeft size={15} /> Wróć do odkrywania</button>
+          </div>
+          <DismissedList jobs={dismissed} onRestore={restoreDismissed} />
         </main>
       )}
 

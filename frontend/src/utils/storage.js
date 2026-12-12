@@ -1,8 +1,10 @@
 export const STORAGE_KEYS = {
   filters: 'jobswipe.filters.v1',
   saved: 'jobswipe.saved.v1',
-  dismissed: 'jobswipe.dismissed.v1',
+  dismissed: 'jobswipe.dismissed.v2',
+  legacyDismissed: 'jobswipe.dismissed.v1',
   masterCv: 'jobswipe.masterCv.v1',
+  introSeen: 'jobswipe.introSeen.v1',
 }
 
 export const DEFAULT_FILTERS = {
@@ -63,6 +65,44 @@ export function normalizeSavedJobs(value) {
   )
 }
 
+export function snapshotDismissedJob(job) {
+  return {
+    hash: job.hash,
+    title: job.title,
+    company: job.company,
+    city: job.city,
+    url: job.url,
+    source: job.source,
+    summary: job.summary,
+    description: job.description,
+    tags: Array.isArray(job.tags) ? [...job.tags] : [],
+    industries: Array.isArray(job.industries) ? [...job.industries] : [],
+    salary: job.salary && typeof job.salary === 'object' ? { ...job.salary } : null,
+    dismissedAt: new Date().toISOString(),
+  }
+}
+
+export function normalizeDismissedJobs(value) {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (typeof item === 'string') return [{ hash: item }]
+    if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.hash !== 'string') return []
+
+    const normalized = { hash: item.hash }
+    for (const key of ['title', 'company', 'city', 'url', 'source', 'summary', 'description', 'dismissedAt']) {
+      if (typeof item[key] === 'string') normalized[key] = item[key]
+    }
+    if (Array.isArray(item.tags)) normalized.tags = item.tags.filter((tag) => typeof tag === 'string')
+    if (Array.isArray(item.industries)) {
+      normalized.industries = item.industries.filter((industry) => typeof industry === 'string')
+    }
+    if (item.salary && typeof item.salary === 'object' && !Array.isArray(item.salary)) {
+      normalized.salary = { ...item.salary }
+    }
+    return [normalized]
+  })
+}
+
 export function normalizeDismissedHashes(value) {
-  return Array.isArray(value) ? value.filter((hash) => typeof hash === 'string') : []
+  return normalizeDismissedJobs(value).map((item) => item.hash)
 }

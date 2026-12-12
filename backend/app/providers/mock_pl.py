@@ -29,6 +29,8 @@ class MockPLProvider(BaseJobProvider):
             ("Pracownik produkcji — nocna zmiana", "Demo Produkcja", "Wrocław", "5 100–5 800 zł/mies.", "Pakowanie produktów i kontrola jakości. Zmiany nocne oraz praca w weekendy."),
             ("Asystent biura — praca dla studenta", "Przykładowe Biuro", "Kraków", "30 zł/h", "Wprowadzanie danych i pomoc administracyjna. Bez doświadczenia, elastyczny grafik. Oferta wymaga orzeczenia o niepełnosprawności."),
             ("Pracownik obsługi klienta", "Demo Wsparcie", "Warszawa", "5 000 zł/mies.", "Pomoc klientom przez telefon i e-mail. Szkolenie oraz jasno opisany zakres obowiązków."),
+            ("Kierowca dostawczy — paczki", "Demo Przesyłki", "Kraków", "30–34 zł/h", "Doręczanie paczek na miejskich trasach. Wymagane prawo jazdy kat. B i dyspozycyjność w tygodniu."),
+            ("Pomocnik elektryka", "Fikcyjne Instalacje", "Wrocław", "4 900 zł/mies.", "Wsparcie przy prostych instalacjach i utrzymanie narzędzi. Wymagane uprawnienia SEP do 1 kV."),
             ("Pomoc kuchenna na popołudnia", "Przykładowa Bistro", "Kraków", "28–32 zł/h", "Wsparcie kucharza, przygotowanie składników i dbanie o porządek. Grafik do uzgodnienia; mile widziany status studenta."),
         ]
         jobs: list[RawJob] = []

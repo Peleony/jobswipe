@@ -1,6 +1,6 @@
 # JobSwipe
 
-**Mniej szumu. Więcej pracy.** JobSwipe to otwarty agregator ofert dla studentów i osób na osób szukających swojej pierwszej pracy. Aplikacja pomaga w selekcji i wyborze ofert pracy dla osob które nie mają wyspecjalizowanych umiejętności i do tej pory musiały scrollować całe portale mając do dyspozycji jedynie filtr "bez doświadczenia" i ciągle powtarzające się niechciane oferty.
+**Mniej szumu. Więcej pracy.** JobSwipe to otwarty agregator ofert dla studentów i osób na początku kariery. Oferty odkrywa się gestem, a filtry, zapisane ogłoszenia, historia pominięć i Master CV pozostają w przeglądarce — bez konta, analityki, synchronizacji ani połączeń z modelami AI.
 
 > **Prawdziwe oferty:** ustaw własny `JOOBLE_API_KEY`. Bez klucza aplikacja może pokazywać oznaczone przykłady demo. Aby całkowicie wyłączyć przykłady także bez klucza, ustaw `DEMO_DATA=false`.
 
@@ -98,7 +98,11 @@ Pobiera wyniki ze skonfigurowanych dostawców, czyści i deduplikuje je oraz wyk
 
 ## Dostawcy ofert
 
-Interfejs `BaseJobProvider` znajduje się w `backend/app/providers/base.py`: asynchroniczne `fetch_jobs()` zwraca rekordy `RawJob`. `JoobleProvider` działa po ustawieniu `JOOBLE_API_KEY` w środowisku serwera. `MockPLProvider` jest dostępny tylko bez klucza i tylko gdy demo nie jest wyłączone. Import Jooble rotuje stronami szerokiego zapytania `praca` dla Krakowa, Warszawy, Wrocławia i całej Polski. Lokalizacje, słowa kluczowe, limit na partię oraz lokalny budżet dzienny można zmienić przez `JOOBLE_LOCATIONS`, `JOOBLE_KEYWORDS`, `JOOBLE_REQUESTS_PER_REFRESH` i `JOOBLE_DAILY_REQUEST_LIMIT`. Domyślna partia wysyła maksymalnie 20 zapytań (do 400 wyników przed walidacją i deduplikacją); kolejne ręczne odświeżenia kontynuują zapisane strony zamiast wracać za każdym razem do pierwszej.
+Interfejs `BaseJobProvider` znajduje się w `backend/app/providers/base.py`: asynchroniczne `fetch_jobs()` zwraca rekordy `RawJob`. `JoobleProvider` działa po ustawieniu `JOOBLE_API_KEY` w środowisku serwera. `MockPLProvider` jest dostępny tylko bez klucza i tylko gdy demo nie jest wyłączone. Import Jooble rotuje po aktywnych parach hasło–lokalizacja: domyślnie 5 haseł (`praca`, `student`, `bez doświadczenia`, `dorywcza`, `weekend`) i 9 lokalizacji, w tym zapytanie ogólnopolskie. `JOOBLE_KEYWORDS` i `JOOBLE_LOCATIONS` to listy rozdzielone przecinkami. Usuń starsze nadpisania tych ustawień z własnego `.env`, jeśli chcesz użyć rozszerzonych domyślnych wartości. `JOOBLE_REQUESTS_PER_REFRESH` ogranicza partię do 20 zapytań (do 400 surowych wyników), a `JOOBLE_DAILY_REQUEST_LIMIT` określa lokalny budżet. Ręczne odświeżenia kontynuują zapisane strony, pomijając zakończone wyszukiwania.
+
+Przy imporcie aplikacja w pierwszej kolejności odczytuje stawkę z pola wynagrodzenia Jooble, a w razie potrzeby szuka waluty lub wzmianki o stawce w tytule i fragmencie opisu. Typ zatrudnienia i data aktualizacji Jooble są zapisywane, jeśli źródło je poda. Duplikaty są scalane według identyfikatora Jooble, adresu ogłoszenia lub znormalizowanego tytułu, firmy i miasta. Poprzednie hashe z zapisanych i odrzuconych ofert pozostają skuteczne.
+
+Po udanej partii Jooble JobSwipe usuwa oferty niewidziane przez `JOB_MAX_AGE_DAYS` dni (domyślnie 21) lub takie, których ostatnia aktualizacja według Jooble jest starsza niż 45 dni. Nie sprawdza, czy link na stronie źródłowej nadal działa. Nieudana partia nie uruchamia usuwania nieaktywnych ofert. W talii nowsze oferty mają pierwszeństwo.
 
 Oficjalna dokumentacja podaje darmowy limit 100 zapytań dziennie na klucz dla danego kraju, resetowany o północy UTC; JobSwipe domyślnie zatrzymuje się przy 90, pozostawiając bufor dla innych użyć klucza. Odpowiedź HTTP 429 wstrzymuje import do resetu. Pozostały limit raportowany przez aplikację dotyczy wyłącznie lokalnej bazy i może nie uwzględniać innych aplikacji używających tego samego klucza.
 

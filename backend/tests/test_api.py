@@ -130,7 +130,7 @@ def test_seed_purges_demo_when_disabled(tmp_path, monkeypatch) -> None:
     assert repository.list_jobs()[0].source == DEMO_SOURCE
     monkeypatch.setenv("DATABASE_PATH", str(db))
     monkeypatch.setenv("DEMO_DATA", "false")
-    monkeypatch.setenv("JOOBLE_API_KEY", "")
+    monkeypatch.setenv("JOOBLE_API_KEY", " ")
     seed = Path(__file__).resolve().parents[1] / "seed.py"
     run = subprocess.run(
         [sys.executable, str(seed)], cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
@@ -214,7 +214,9 @@ def test_search_excludes_large_history_before_applying_limit(tmp_path) -> None:
     app = create_app(tmp_path / "jobs.db", [FixtureProvider()], auto_seed=False)
     examples = asyncio.run(FixtureProvider().fetch_jobs())
     matching = [
-        clean_job(examples[0].model_copy(update={"title": f"Kelnerka {index}"}))
+        clean_job(examples[0].model_copy(update={
+            "title": f"Kelnerka {index}", "url": f"https://example.org/jobs/{index}",
+        }))
         for index in range(1051)
     ]
     matching.sort(key=lambda job: job.hash)

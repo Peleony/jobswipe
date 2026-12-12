@@ -67,6 +67,16 @@ describe('swipe card transitions', () => {
     expect(container.querySelector('article')).toBeNull()
   })
 
+  it('enables undo only when a previous decision is available', async () => {
+    const onUndo = vi.fn()
+    await act(() => root.render(<SwipeDeck job={first} onSwipe={vi.fn()} onUndo={onUndo} canUndo={false} />))
+    expect(container.querySelector('.action-undo')).toBeNull()
+
+    await act(() => root.render(<SwipeDeck job={first} onSwipe={vi.fn()} onUndo={onUndo} canUndo />))
+    await act(() => container.querySelector('.action-undo').click())
+    expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+
   it('cancels a button swipe when the job is replaced mid-animation', async () => {
     const onSwipe = vi.fn()
     await act(() => root.render(<SwipeDeck job={first} onSwipe={onSwipe} />))

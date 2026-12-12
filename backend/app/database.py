@@ -3,14 +3,18 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from .models import CleanJob
+from .cleaner import clean_job, listing_identity
+from .models import CleanJob, RawJob
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "jobswipe.db"
+CLASSIFICATION_VERSION = "2026-12-12.1"
+CLASSIFICATION_STATE_KEY = "classification_version"
 
 
 def configured_database_path() -> Path:
@@ -46,6 +50,7 @@ class JobRepository:
     def initialize(self) -> None:
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS jobs (
@@ -81,6 +86,106 @@ class JobRepository:
                 )
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
+            for name in ("last_seen_at", "source_updated_at", "employment_type"):
+                if name not in columns:
+                    connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT")
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS listing_keys (
+                    identity TEXT PRIMARY KEY, job_hash TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS listing_keys_hash ON listing_keys (job_hash)
+            """)
+            classification_refreshed = False
+            if "last_seen_at" not in columns:
+                self._migrate_listings(connection)
+                classification_refreshed = True
+            state = connection.execute(
+                "SELECT state_json FROM provider_state WHERE provider_name = ?",
+                (CLASSIFICATION_STATE_KEY,),
+            ).fetchone()
+            version = None
+            if state:
+                try:
+                    version = json.loads(state["state_json"])
+                except (TypeError, json.JSONDecodeError):
+                    version = None
+            if version != CLASSIFICATION_VERSION:
+                if not classification_refreshed:
+                    self._refresh_classification(connection)
+                connection.execute(
+                    """
+                    INSERT INTO provider_state(provider_name, state_json) VALUES (?, ?)
+                    ON CONFLICT(provider_name) DO UPDATE SET state_json = excluded.state_json
+                    """,
+                    (CLASSIFICATION_STATE_KEY, json.dumps(CLASSIFICATION_VERSION)),
+                )
+
+    @staticmethod
+    def _listing_key(job: CleanJob) -> list[str]:
+        keys = [f"hash:{job.hash}", f"url:{job.url.partition('#')[0]}"]
+        if job.provider_id:
+            keys.append(f"provider:{job.provider_id}")
+        if job.company.casefold() not in {"nie podano", "nieznana firma"}:
+            keys.append(f"title:{listing_identity(job.title, job.company, job.city)}")
+        return keys
+
+    @staticmethod
+    def _resolve_listing(connection: sqlite3.Connection, job: CleanJob) -> str:
+        keys = JobRepository._listing_key(job)
+        rows = connection.execute(
+            """
+            SELECT DISTINCT k.job_hash FROM listing_keys k
+            LEFT JOIN jobs j ON j.job_hash = k.job_hash
+            WHERE k.identity IN (SELECT value FROM json_each(?))
+            ORDER BY j.last_seen_at DESC, k.job_hash
+            """,
+            (json.dumps(keys),),
+        ).fetchall()
+        canonical = rows[0]["job_hash"] if rows else job.hash
+        for row in rows[1:]:
+            duplicate = row["job_hash"]
+            connection.execute(
+                "UPDATE listing_keys SET job_hash = ? WHERE job_hash = ?", (canonical, duplicate)
+            )
+            connection.execute("DELETE FROM jobs WHERE job_hash = ?", (duplicate,))
+        connection.executemany(
+            "INSERT OR IGNORE INTO listing_keys(identity, job_hash) VALUES (?, ?)",
+            [(key, canonical) for key in keys],
+        )
+        return canonical
+
+    @staticmethod
+    def _migrate_listings(connection: sqlite3.Connection) -> None:
+        connection.execute("UPDATE jobs SET last_seen_at = updated_at")
+        rows = connection.execute("SELECT * FROM jobs ORDER BY updated_at DESC, job_hash").fetchall()
+        for row in rows:
+            job = JobRepository._to_job(row)
+            canonical = JobRepository._resolve_listing(connection, job)
+            if canonical != job.hash:
+                connection.execute("DELETE FROM jobs WHERE job_hash = ?", (job.hash,))
+        JobRepository._refresh_classification(connection)
+
+    @staticmethod
+    def _refresh_classification(connection: sqlite3.Connection) -> None:
+        rows = connection.execute("SELECT * FROM jobs").fetchall()
+        for row in rows:
+            job = JobRepository._to_job(row)
+            cleaned = clean_job(RawJob(
+                title=job.title, company=job.company, city=job.city, url=job.url,
+                description=job.description, source=job.source,
+            ))
+            salary = job.salary or cleaned.salary
+            tags = [tag for tag in cleaned.tags if tag != "brak_widelek" or salary is None]
+            connection.execute(
+                """UPDATE jobs SET city = ?, description = ?, summary = ?, salary_json = ?,
+                   tags_json = ?, industries_json = ? WHERE job_hash = ?""",
+                (cleaned.city, cleaned.description, cleaned.summary,
+                 salary.model_dump_json() if salary else None, json.dumps(tags),
+                 json.dumps(cleaned.industries), job.hash),
+            )
 
     def upsert_many(self, jobs: Iterable[CleanJob]) -> tuple[int, int]:
         records = list(jobs)
@@ -88,26 +193,31 @@ class JobRepository:
             return 0, 0
 
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             return self._upsert_many(connection, records)
 
     @staticmethod
-    def _upsert_many(connection: sqlite3.Connection, records: list[CleanJob]) -> tuple[int, int]:
-        hashes = [job.hash for job in records]
-        existing: set[str] = set()
-        for offset in range(0, len(hashes), 900):
-            chunk = hashes[offset : offset + 900]
-            placeholders = ",".join("?" for _ in chunk)
-            rows = connection.execute(
-                f"SELECT job_hash FROM jobs WHERE job_hash IN ({placeholders})", chunk
-            )
-            existing.update(row["job_hash"] for row in rows)
-
-        connection.executemany(
-            """
+    def _upsert_many(
+        connection: sqlite3.Connection, records: list[CleanJob], reported: set[str] | None = None
+    ) -> tuple[int, int]:
+        inserted: set[str] = set()
+        updated: set[str] = set()
+        for job in records:
+            canonical = JobRepository._resolve_listing(connection, job)
+            exists = connection.execute(
+                "SELECT 1 FROM jobs WHERE job_hash = ?", (canonical,)
+            ).fetchone()
+            if reported is None or canonical not in reported:
+                if not exists:
+                    inserted.add(canonical)
+                elif canonical not in inserted:
+                    updated.add(canonical)
+            connection.execute(
+                """
             INSERT INTO jobs (
                 job_hash, title, company, city, url, description, summary, source,
-                industries_json, tags_json, salary_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                industries_json, tags_json, salary_json, last_seen_at, source_updated_at, employment_type
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
             ON CONFLICT(job_hash) DO UPDATE SET
                 title = excluded.title,
                 company = excluded.company,
@@ -117,13 +227,19 @@ class JobRepository:
                 summary = excluded.summary,
                 source = excluded.source,
                 industries_json = excluded.industries_json,
-                tags_json = excluded.tags_json,
-                salary_json = excluded.salary_json,
+                salary_json = coalesce(excluded.salary_json, jobs.salary_json),
+                tags_json = CASE WHEN excluded.salary_json IS NULL AND jobs.salary_json IS NOT NULL
+                    THEN (SELECT json_group_array(value) FROM json_each(excluded.tags_json)
+                          WHERE value != 'brak_widelek')
+                    ELSE excluded.tags_json END,
+                last_seen_at = CURRENT_TIMESTAMP,
+                source_updated_at = coalesce(max(jobs.source_updated_at, excluded.source_updated_at),
+                    excluded.source_updated_at, jobs.source_updated_at),
+                employment_type = coalesce(excluded.employment_type, jobs.employment_type),
                 updated_at = CURRENT_TIMESTAMP
-            """,
-            [
+                """,
                 (
-                    job.hash,
+                    canonical,
                     job.title,
                     job.company,
                     job.city,
@@ -136,12 +252,13 @@ class JobRepository:
                     json.dumps(job.salary.model_dump(mode="json"), ensure_ascii=False)
                     if job.salary
                     else None,
-                )
-                for job in records
-            ],
-        )
-        inserted = sum(job.hash not in existing for job in records)
-        return inserted, len(records) - inserted
+                    job.source_updated_at.isoformat() if job.source_updated_at else None,
+                    job.employment_type,
+                ),
+            )
+        if reported is not None:
+            reported.update(inserted | updated)
+        return len(inserted), len(updated)
 
     def load_provider_state(self, provider_name: str) -> dict[str, object] | None:
         with self._connection() as connection:
@@ -161,11 +278,13 @@ class JobRepository:
             )
 
     def commit_provider_page(
-        self, provider_name: str, state: dict[str, object], jobs: Iterable[CleanJob]
+        self, provider_name: str, state: dict[str, object], jobs: Iterable[CleanJob],
+        reported: set[str],
     ) -> tuple[int, int]:
         records = list(jobs)
         with self._connection() as connection:
-            counts = self._upsert_many(connection, records) if records else (0, 0)
+            connection.execute("BEGIN IMMEDIATE")
+            counts = self._upsert_many(connection, records, reported) if records else (0, 0)
             connection.execute(
                 """
                 INSERT INTO provider_state (provider_name, state_json) VALUES (?, ?)
@@ -239,13 +358,18 @@ class JobRepository:
                 )
                 values.extend(blocked)
         if exclude_hashes:
-            conditions.append("job_hash NOT IN (SELECT value FROM json_each(?))")
+            conditions.append("""job_hash NOT IN (
+                SELECT coalesce(k.job_hash, e.value) FROM json_each(?) e
+                LEFT JOIN listing_keys k ON k.identity = 'hash:' || e.value
+            )""")
             values.append(json.dumps(exclude_hashes))
         if require_salary:
             conditions.append("salary_json IS NOT NULL")
 
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-        query = f"SELECT * FROM jobs {where_clause} ORDER BY updated_at DESC, job_hash"
+        query = f"""SELECT * FROM jobs {where_clause}
+                    ORDER BY coalesce(datetime(source_updated_at), last_seen_at) DESC,
+                             last_seen_at DESC, job_hash"""
         if not city:
             query += " LIMIT ?"
             values.append(limit)
@@ -263,6 +387,14 @@ class JobRepository:
     def delete_by_source(self, source: str) -> None:
         with self._connection() as connection:
             connection.execute("DELETE FROM jobs WHERE source = ?", (source,))
+
+    def prune_inactive(self, unseen_days: int) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """DELETE FROM jobs WHERE datetime(last_seen_at) < datetime('now', ?)
+                   OR datetime(source_updated_at) < datetime('now', '-45 days')""",
+                (f"-{unseen_days} days",),
+            )
 
     def count(self) -> int:
         with self._connection() as connection:
@@ -283,4 +415,6 @@ class JobRepository:
             industries=json.loads(row["industries_json"]),
             tags=json.loads(row["tags_json"]),
             salary=json.loads(row["salary_json"]) if row["salary_json"] else None,
+            source_updated_at=datetime.fromisoformat(row["source_updated_at"]) if row["source_updated_at"] else None,
+            employment_type=row["employment_type"],
         )

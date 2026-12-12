@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +14,9 @@ class RawJob(BaseModel):
     description: str = ""
     source: str = Field(min_length=1)
     salary_raw: str | None = None
+    provider_id: str | None = None
+    source_updated_at: datetime | None = None
+    employment_type: str | None = None
 
 
 class SalaryDetails(BaseModel):
@@ -35,3 +39,6 @@ class CleanJob(BaseModel):
     industries: list[str]
     tags: list[str]
     salary: SalaryDetails | None = None
+    provider_id: str | None = Field(default=None, exclude=True)
+    source_updated_at: datetime | None = None
+    employment_type: str | None = None

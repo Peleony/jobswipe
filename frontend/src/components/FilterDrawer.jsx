@@ -4,20 +4,22 @@ import MasterCvEditor from './MasterCvEditor'
 import { DEFAULT_FILTERS, normalizeFilters } from '../utils/storage'
 
 const INDUSTRIES = [
-  { id: 'gastro', label: 'Gastronomia' },
-  { id: 'magazyn', label: 'Magazyn i logistyka' },
-  { id: 'transport', label: 'Transport i dostawy' },
-  { id: 'sprzedaz_d2d', label: 'Sprzedaż bezpośrednia' },
+  { id: 'gastro', label: 'Nie chcę pracować w gastronomii' },
+  { id: 'magazyn', label: 'Nie chcę pracować na magazynie' },
+  { id: 'transport', label: 'Nie chcę pracować w transporcie i dostawach' },
+  { id: 'sprzedaz_d2d', label: 'Nie chcę sprzedaży bezpośredniej' },
 ]
 
 const BARRIERS = [
-  { id: 'kat_d', label: 'Prawo jazdy kat. D / autobus' },
-  { id: 'kat_c', label: 'Prawo jazdy kat. C / ciężarówka' },
-  { id: 'udt', label: 'Uprawnienia UDT' },
-  { id: 'sanepid', label: 'Książeczka sanepidowska' },
-  { id: 'noce_weekendy', label: 'Noce i weekendy' },
-  { id: 'prowizja_scam', label: 'Prowizja, B2B lub własna działalność' },
-  { id: 'orzeczenie', label: 'Wymagane orzeczenie' },
+  { id: 'kat_b', label: 'Nie mam prawa jazdy kat. B' },
+  { id: 'sep', label: 'Nie mam uprawnień SEP' },
+  { id: 'kat_d', label: 'Nie mam prawa jazdy kat. D' },
+  { id: 'kat_c', label: 'Nie mam prawa jazdy kat. C' },
+  { id: 'udt', label: 'Nie mam uprawnień UDT' },
+  { id: 'sanepid', label: 'Nie mam książeczki sanepidowskiej' },
+  { id: 'noce_weekendy', label: 'Nie mogę pracować w nocy lub weekendy' },
+  { id: 'prowizja_scam', label: 'Nie chcę prowizji, B2B ani własnej działalności' },
+  { id: 'orzeczenie', label: 'Nie mam wymaganego orzeczenia' },
 ]
 
 const CITIES = ['Kraków', 'Warszawa', 'Wrocław']
@@ -128,7 +130,7 @@ export default function FilterDrawer({
       >
         <header className="drawer-header">
           <div>
-            <h2 id="filter-title">Filtry</h2>
+            <h2 id="filter-title">Co ma znikać z talii?</h2>
           </div>
           <button ref={closeRef} className="icon-button" onClick={onClose} aria-label="Zamknij filtry">
             <X size={20} />
@@ -136,6 +138,7 @@ export default function FilterDrawer({
         </header>
 
         <div className="drawer-content">
+          <p className="filter-explainer">Zaznacz tylko twarde „nie”. JobSwipe ukryje oferty z tymi wymaganiami, zanim zaczniesz przesuwać — bez ręcznego śledzenia i bez powrotu odrzuconych ogłoszeń po odświeżeniu.</p>
           <section className="filter-group">
             <div className="filter-group-heading"><h3>Miasto</h3></div>
             <label className="city-input-wrap">
@@ -173,21 +176,21 @@ export default function FilterDrawer({
           </label>
 
           <FilterGroup
-            title="Branże poza talią"
+            title="Branże, których nie chcesz"
             items={INDUSTRIES}
             checked={draft.blocked_industries}
             onToggle={(value) => toggle('blocked_industries', value)}
           />
 
           <FilterGroup
-            title="Wymagania poza talią"
+            title="Wymagania, których nie spełniasz"
             items={BARRIERS}
             checked={draft.blocked_tags}
             onToggle={(value) => toggle('blocked_tags', value)}
           />
 
           <p className="default-filter-note">
-            <span>Domyślne ustawienia ukrywają kat. C/D i oferty prowizyjne. To tylko praktyczne oznaczenia z opisu — nie są oceną ani dowodem nadużycia.</span>
+            <span>Domyślnie ukrywamy kat. C/D i oferty prowizyjne, bo najczęściej odpadają już na starcie. Oznaczenia powstają automatycznie z opisu — warto sprawdzić szczegóły przed ostateczną decyzją.</span>
           </p>
 
           <MasterCvEditor
@@ -198,12 +201,12 @@ export default function FilterDrawer({
           />
 
           <section className="drawer-history">
-            <h3>Historia odrzuceń</h3>
+            <h3>Pominięte oferty</h3>
             <p>{dismissedCount
-              ? `${dismissedCount} pominiętych ofert. Reset przywraca je do odkrywania; zapisane oferty pozostają bez zmian.`
-              : 'Historia jest pusta. Reset nie usuwa zapisanych ofert.'}</p>
+              ? `${dismissedCount} pominiętych ofert. Możesz przejrzeć je pojedynczo w zakładce Pominięte albo przywrócić wszystkie do odkrywania.`
+              : 'Nie ma pominiętych ofert. Odrzucenie nigdy nie usuwa ogłoszenia bezpowrotnie.'}</p>
             <button className="text-button" type="button" onClick={onResetHistory} disabled={!dismissedCount}>
-              <RotateCcw size={14} /> Resetuj historię odrzuceń
+              <RotateCcw size={14} /> Przywróć wszystkie pominięte
             </button>
           </section>
         </div>

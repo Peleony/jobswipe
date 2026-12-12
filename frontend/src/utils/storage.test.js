@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_FILTERS, normalizeDismissedHashes, normalizeFilters, normalizeSavedJobs, readStored, writeStored } from './storage'
+import { DEFAULT_FILTERS, normalizeDismissedHashes, normalizeDismissedJobs, normalizeFilters, normalizeSavedJobs, readStored, snapshotDismissedJob, writeStored } from './storage'
 
 function failingStorage() {
   return {
@@ -36,5 +36,25 @@ describe('local state storage', () => {
   it('discards malformed saved snapshots and dismissal identifiers', () => {
     expect(normalizeSavedJobs(['bad', { hash: 'x' }, { hash: 'h', title: 'Praca', company: 'Firma', city: 'Łódź', url: 'https://example.org' }])).toHaveLength(1)
     expect(normalizeDismissedHashes(['abc', 4, null])).toEqual(['abc'])
+  })
+
+  it('keeps reviewable dismissal snapshots and migrates legacy hashes', () => {
+    const legacy = { hash: 'legacy' }
+    const detailed = { hash: 'detail', title: 'Barista', company: 'Kawiarnia', city: 'Kraków' }
+    expect(normalizeDismissedJobs(['legacy', detailed, 4, null])).toEqual([legacy, detailed])
+
+    const snapshot = snapshotDismissedJob({
+      ...detailed,
+      url: 'https://example.org/oferta',
+      source: 'Test',
+      summary: 'Praca w kawiarni',
+      description: 'Pełny opis oferty',
+      tags: ['gastro'],
+      industries: ['gastro'],
+      salary: { display_label: '30 zł/h' },
+    })
+    expect(snapshot).toMatchObject({ ...detailed, url: 'https://example.org/oferta', summary: 'Praca w kawiarni' })
+    expect(snapshot.description).toBe('Pełny opis oferty')
+    expect(snapshot.dismissedAt).toEqual(expect.any(String))
   })
 })
