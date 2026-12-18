@@ -1,37 +1,111 @@
 # JobSwipe
 
-**Mniej szumu. Więcej pracy.** JobSwipe to otwarty agregator ofert dla studentów i osób na początku kariery. Oferty odkrywa się gestem, a filtry, zapisane ogłoszenia, historia pominięć i Master CV pozostają w przeglądarce — bez konta, analityki, synchronizacji ani połączeń z modelami AI.
+[![CI](https://github.com/Peleony/jobswipe/actions/workflows/ci.yml/badge.svg)](https://github.com/Peleony/jobswipe/actions/workflows/ci.yml)
+[![Docker images](https://github.com/Peleony/jobswipe/actions/workflows/docker.yml/badge.svg)](https://github.com/Peleony/jobswipe/actions/workflows/docker.yml)
 
-> **Prawdziwe oferty:** ustaw własny `JOOBLE_API_KEY`. Bez klucza aplikacja może pokazywać oznaczone przykłady demo. Aby całkowicie wyłączyć przykłady także bez klucza, ustaw `DEMO_DATA=false`.
+**Mniej scrollowania. Szybsza decyzja.** JobSwipe to aplikacja typu swipe dla osób młodych, studentów i kandydatów bez długiej ścieżki kariery. Zamiast ręcznie przeglądać dziesiątki niepasujących ogłoszeń, użytkownik szybko zapisuje potencjalnie dobre oferty albo trwale pomija te, które nie odpowiadają jego ograniczeniom.
 
-## Wymagania
+Projekt jest jednocześnie aplikacją produktową i przykładem praktycznego projektu full-stack/DevOps: FastAPI, React, SQLite, Docker Compose, integracje z zewnętrznymi API, deduplikacja danych, throttling importów, trwały stan providerów oraz separacja sekretów.
 
-- Python 3.11 lub nowszy
-- Node.js 22+ i npm
-- Docker Compose (opcjonalnie, do uruchomienia kontenerowego)
+## Problem
 
-## Uruchomienie lokalne
+Tradycyjne portale pracy zakładają, że kandydat wie, jakiej kategorii lub stanowiska szuka. Osoba wchodząca na rynek pracy często musi sprawdzać wiele branż naraz i ręcznie odrzucać ogłoszenia, dla których:
 
-W katalogu głównym repozytorium:
+- nie ma prawa jazdy kat. B, SEP, UDT lub innych uprawnień,
+- nie może pracować nocami albo w weekendy,
+- nie chce pracować w gastronomii, sprzedaży obywatelskiej lub fizycznym magazynie,
+- nie spełnia wymaganego doświadczenia,
+- nie chce umowy prowizyjnej, B2B ani wyłącznie prowizyjnej.
 
-```sh
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python backend/seed.py
-.venv/bin/uvicorn --app-dir backend app.main:app --reload --host 127.0.0.1 --port 8000
+Zwykłe odświeżenie listy nie pomaga, bo odrzucone oferty wracają. JobSwipe pozwala zbudować własny, trwały strumień decyzji: w prawo zapisuję, w lewo pomijam, a pominięte oferty można później przejrzeć i przywrócić.
+
+## Najważniejsze funkcje
+
+- talia ofert przesuwanych jak w aplikacjach typu swipe,
+- trwałe pomijanie ofert i lista „Pominięte” z możliwością przywrócenia,
+- cofanie ostatniej decyzji,
+- filtry pisane językiem kandydata, np. „Nie mam prawa jazdy kat. B”,
+- filtry branż i wymaganych uprawnień,
+- zapisane oferty do późniejszej aplikacji,
+- lokalnie przechowywane Master CV i prompt pomocniczy bez wysyłania CV do backendu,
+- import ofert z wielu providerów,
+- scalanie duplikatów z zachowaniem wszystkich źródeł,
+- bezpieczne limity API i trwały stan paginacji,
+- uruchomienie lokalne lub kontenerowe przez Docker Compose.
+
+## Architektura w skrócie
+
+```mermaid
+flowchart LR
+    U[Użytkownik] --> F[React/Vite/Nginx]
+    F -->|/api| B[FastAPI backend]
+    B --> DB[(SQLite WAL)]
+    B --> J[Jooble API]
+    B --> A[Adzuna API]
+    B --> E[ePraca/CBOP SOAP]
+
+    subgraph Import i deduplikacja
+      J --> P[Providerzy]
+      A --> P
+      E --> P
+      P --> C[Cleaner/tagowanie]
+      C --> M[Merge canonical listing]
+      M --> DB
+    end
 ```
 
-Zależności backendu można też zainstalować bezpośrednio z `backend/requirements.txt`; główny plik `requirements.txt` odsyła do tej samej listy. W PowerShell na Windows użyj `py -3.11 -m venv .venv` oraz `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Tym samym interpreterem uruchom `backend/seed.py` i `-m uvicorn --app-dir backend app.main:app --reload --host 127.0.0.1 --port 8000`.
+Szczegóły: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Aby pobierać prawdziwe oferty, wpisz `JOOBLE_API_KEY` ze swoim kluczem do pliku `.env` w katalogu głównym projektu (obok `docker-compose.yml`). Zarówno API, jak i `seed.py` odczytują ten plik niezależnie od katalogu uruchomienia; `backend/.env` uzupełnia brakujące wartości. Zmienne ustawione już w środowisku procesu mają pierwszeństwo. Nie udostępniaj pliku z kluczem. Po zmianie klucza uruchom API ponownie i kliknij **Odśwież** lub uruchom `seed.py`, jeśli baza zawiera już dane demo.
+## Status providerów ofert
 
-API automatycznie pobiera oferty do pustej bazy `backend/data/jobswipe.db`; osobne `seed.py` jest przydatne do ręcznego odświeżania. Przy `DEMO_DATA=auto` (domyślnie) lub `DEMO_DATA=true` przykłady są dodawane tylko bez klucza Jooble. `DEMO_DATA=false` zawsze wyklucza przykłady. Gdy demo jest wyłączone, start API, odświeżanie i `seed.py` usuwają wcześniejsze przykłady z bazy, ale nie zmieniają kopii zapisanych wcześniej w przeglądarce.
+| Provider | Stan | Aktywacja | Uwagi |
+|---|---|---|---|
+| Jooble | działający | `JOOBLE_API_KEY` | paginacja partiami, lokalny dzienny limit |
+| Adzuna | zaimplementowany | `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` | paginacja i rotacja haseł/lokalizacji |
+| ePraca/CBOP | zaimplementowany, celowo wyłączony | `EPRACA_ENABLED=true` + `EPRACA_PARTNER` | wymagany partner przypisany przez MRPiPS |
+| Demo | fallback lokalny | `DEMO_DATA=auto/true` | tylko gdy nie ma prawdziwego providera |
 
-Każde ręczne odświeżenie pobiera następną, maksymalnie 20-zapytaniową partię Jooble; kolejne kliknięcia **Odśwież** kontynuują zapamiętane strony. JobSwipe ma konserwatywny lokalny limit 90 zapytań na klucz i dzień UTC (konfigurowalny do maksymalnie 100 zgodnie z darmowym limitem Jooble). To licznik tej bazy, nie obejmuje użycia klucza poza JobSwipe. Import nie ponawia automatycznie błędnych żądań; zachowuje działające strony i ponawia tę samą stronę przy kolejnym ręcznym odświeżeniu. HTTP 429 wstrzymuje import do północy UTC. Postęp i licznik są przechowywane w SQLite i przetrwają restart kontenera.
+Szczegóły konfiguracji i limitów: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-Opcjonalny `DATABASE_PATH` może wskazywać inną bazę. Ścieżki względne, np. `data/moje-oferty.db`, są liczone od katalogu `backend/`, nie od bieżącego katalogu. Jeżeli lokalny `.env` zawiera `DATABASE_PATH=/app/data/jobswipe.db` ze starszego szablonu, usuń ten wpis: ścieżkę kontenerową ustawia sam Docker Compose.
+## Szybki start — Docker Compose
 
-W drugim terminalu:
+```sh
+cp .env.example .env
+# uzupełnij wybrane klucze API w .env
+docker compose up -d --build
+```
+
+- frontend: `http://localhost:8080`
+- backend API: `http://localhost:8000`
+- healthcheck: `http://localhost:8080/healthz`
+- baza SQLite: nazwany wolumen `jobswipe_data`
+
+Sekrety są przekazywane wyłącznie do kontenera backendu. Frontend nie otrzymuje kluczy providerów.
+
+Zatrzymanie:
+
+```sh
+docker compose down
+```
+
+Usunięcie danych wymaga dodatkowo usunięcia wolumenu; zwykłe `down` go nie usuwa.
+
+## Szybki start — lokalnie bez Dockera
+
+Wymagania: Python 3.11+, Node.js 22+, npm.
+
+Backend:
+
+```sh
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python backend/seed.py
+.venv/Scripts/python -m uvicorn --app-dir backend app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Na Linux/macOS użyj `.venv/bin/python` zamiast `.venv/Scripts/python`.
+
+Frontend:
 
 ```sh
 cd frontend
@@ -39,87 +113,128 @@ npm ci
 npm run dev
 ```
 
-Otwórz adres Vite wypisany w terminalu (domyślnie `http://localhost:5173`). Dev proxy przekazuje `/api` do `http://127.0.0.1:8000`; można go zmienić przez `VITE_API_PROXY`. Opcjonalny `VITE_API_BASE_URL` pozwala ustawić bazę API dla frontendu. Żaden sekret nie jest potrzebny ani udostępniany klientowi.
+Vite zwykle wystawia frontend na `http://localhost:5173` i proxy `/api` do backendu na porcie 8000.
 
-## Docker Compose
+## Konfiguracja
+
+Konfiguracja jest odczytywana z `.env` w katalogu głównym, opcjonalnie uzupełnianego przez `backend/.env`. Zmienne już ustawione w środowisku procesu mają pierwszeństwo. `.env` nie powinien trafiać do repozytorium.
+
+Najważniejsze zmienne:
+
+| Zmienna | Domyślnie | Znaczenie |
+|---|---:|---|
+| `DEMO_DATA` | `auto` | fallback na oferty demonstracyjne |
+| `DATABASE_PATH` | `backend/data/jobswipe.db` | lokalizacja SQLite poza Dockerem |
+| `CORS_ORIGINS` | localhost:8080,5173 | dozwolone originy frontendu |
+| `JOB_MAX_AGE_DAYS` | `21` | wiek po którym nieodświeżane oferty są usuwane |
+| `JOOBLE_API_KEY` | puste | włącza Jooble |
+| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | puste | włącza Adzunę |
+| `EPRACA_ENABLED` | `false` | jawna blokada CBOP |
+| `EPRACA_PARTNER` | puste | identyfikator partnera przypisany przez MRPiPS |
+
+Pełna tabela: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md#zmienne-srodowiskowe).
+
+## Import, czyszczenie i deduplikacja
+
+Backend zapisuje jedną kanoniczną kartę oferty oraz osobne snapshoty źródeł. Dzięki temu ta sama oferta znaleziona w Jooble i Adzunie nie pojawia się jako dwie karty, ale informacja o obu źródłach zostaje zachowana.
+
+Najważniejsze reguły:
+
+1. dopasowanie po identyfikatorze providera,
+2. dopasowanie po kanonicznym URL bez parametrów śledzących,
+3. dopasowanie po znormalizowanym tytule, firmie i mieście,
+4. priorytet danych z bardziej wiarygodnych źródeł,
+5. zachowanie najlepszego/najpełniejszego opisu, pensji, typu umowy i tagów.
+
+Szczegóły: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#model-danych-i-deduplikacja).
+
+## API
+
+### `GET /healthz`
+
+Prosty healthcheck używany także przez Docker Compose i Nginx.
+
+### `GET /api/jobs`
+
+Parametry: `city`, `require_salary`, wielokrotne `blocked_tags[]`, `blocked_industries[]`, `exclude_hashes[]`. Zwraca maksymalnie 50 ofert.
+
+### `POST /api/jobs/search`
+
+Wyszukiwanie tylko do odczytu z tymi samymi filtrami. Frontend przesyła historię wykluczonych hashy w JSON, żeby nie przekraczać limitów długości URL.
+
+### `POST /api/jobs/refresh`
+
+Uruchamia import ze skonfigurowanych providerów. Odpowiedź zawiera łączne liczniki oraz osobne sekcje `jooble`, `adzuna` i `epraca`, gdy provider jest aktywny. Nieudany provider nie usuwa danych innych źródeł.
+
+## Testy i weryfikacja
+
+Backend:
 
 ```sh
-[ -f .env ] || cp .env.example .env
-# Opcjonalnie dodaj do .env swój JOOBLE_API_KEY.
-docker compose up -d --build
+.venv/Scripts/python -m pytest backend/tests -q
 ```
 
-Po pierwszym uruchomieniu oba kontenery startują ponownie razem z Docker Desktop, o ile nie zatrzymasz ich ręcznie.
-
-Frontend jest dostępny pod `http://localhost:8080`, API pod `http://localhost:8000`. Nginx serwuje SPA i proxy `/api` do backendu. SQLite jest przechowywany w nazwanym wolumenie `jobswipe_data`; odtworzenie kontenerów go nie usuwa. Klucz Jooble jest przekazywany wyłącznie do kontenera backendu. `.env` i lokalne bazy są ignorowane przez git.
-
-## Testy i build
+Frontend:
 
 ```sh
-.venv/bin/python -m pytest backend/tests
 cd frontend
 npm test
 npm run build
 ```
 
-Testy backendu obejmują reguły czyszczenia, wynagrodzenia, normalizację i deduplikację, filtry API, idempotentne odświeżanie oraz mockowaną integrację Jooble. Testy frontendu sprawdzają instrukcje ATS w promptach, bezpieczne linki i odporność lokalnego storage. Build nie uruchamia testów przeglądarkowych.
-
-## API
-
-### `GET /api/jobs`
-
-Parametry: `city`, `require_salary`, wielokrotne `blocked_tags[]`, `blocked_industries[]` i `exclude_hashes[]`. Miasto dopasowuje się bez rozróżniania wielkości liter, z polskimi znakami, po fragmencie nazwy. Oferta znika, jeśli zawiera choć jeden z blokowanych tagów lub branż. Odpowiedź zawiera najwyżej 50 ofert.
+Docker Compose:
 
 ```sh
-curl 'http://127.0.0.1:8000/api/jobs?city=Warszawa&require_salary=true&blocked_tags%5B%5D=kat_d&blocked_tags%5B%5D=prowizja_scam&blocked_industries%5B%5D=transport&exclude_hashes%5B%5D=0123456789abcdef'
+docker compose config --quiet
 ```
 
-### `POST /api/jobs/search`
+Testy backendu obejmują m.in. cleaner, pensje, tagi, deduplikację, migrację źródeł, limity Jooble, throttling ePraca oraz mockowaną paginację Adzuny. Testy nie używają prawdziwych kluczy ani produkcyjnych API.
 
-Wyszukiwanie tylko do odczytu z tymi samymi filtrami i limitem 50 ofert co `GET /api/jobs`. Interfejs wysyła listę wykluczonych identyfikatorów w JSON zamiast w adresie URL, dzięki czemu długa historia przesunięć nie blokuje pobierania kolejnych partii. Treść żądania nie zawiera CV ani zapisanych kopii ofert.
+## DevOps i deployment
 
-```sh
-curl 'http://127.0.0.1:8000/api/jobs/search' -H 'Content-Type: application/json' \
-  -d '{"city":"Warszawa","require_salary":true,"blocked_tags":["kat_d"],"blocked_industries":["transport"],"exclude_hashes":["0123456789abcdef"]}'
-```
+Aktualnie zaimplementowany stack obejmuje:
 
-### `POST /api/jobs/refresh`
+- multi-stage build frontendu (`node:22-alpine` → `nginx:1.27-alpine`),
+- backend `python:3.12-slim` uruchamiany jako użytkownik nieuprzywilejowany,
+- healthcheck backendu,
+- restart policy `unless-stopped`,
+- trwały wolumen SQLite,
+- proxy `/api` w Nginx,
+- separację sekretów do backendu.
 
-Pobiera wyniki ze skonfigurowanych dostawców, czyści i deduplikuje je oraz wykonuje idempotentny upsert. JSON zwraca `fetched` (poprawnie zmapowane wpisy), `inserted`, `updated`, łączną liczbę `total` w bazie oraz bezpieczne komunikaty błędów dostawców. Dla Jooble pole `jooble` zawiera liczbę odebranych wyników, zapytania tej partii i dzienny licznik, status oraz powód zatrzymania. Nieudany dostawca nie kasuje istniejących ofert ani wyników innych źródeł.
+`docker-compose.deploy.yml` jest przygotowywany jako osobny overlay deploymentowy. Dokument [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) opisuje aktualny stan oraz propozycję bardziej „portfolio’owego” wdrożenia: reverse proxy z TLS, backupy SQLite, observability, CI/CD, hardening i rollback.
 
-## Prywatność i ograniczenia
+## Prywatność i bezpieczeństwo
 
-- Filtry, odrzucone identyfikatory i pełne snapshoty zapisanych ofert są przechowywane lokalnie w wersjonowanych kluczach `jobswipe.*` w `localStorage`. Przy wyszukiwaniu klient przesyła wybrane filtry oraz identyfikatory ofert już zapisanych lub pominiętych, żeby backend nie zwracał ich ponownie.
-- Master CV nigdy nie trafia do API. Prompt jest składany lokalnie i kopiowany przez użytkownika; aplikacja nie wywołuje żadnego API AI.
-- Fikcyjne oferty demo są materiałem przykładowym, a nie ogłoszeniami. Bez klucza API nie ma automatycznego dostępu do aktualnych ofert.
-- Reguły tagów są jawną heurystyką tekstową, a nie oceną prawną ani dowodem oszustwa. `prowizja_scam` oznacza tylko, że opis zawiera sygnały takie jak prowizja, B2B lub własna działalność — sprawdź warunki u źródła.
-- Gdy opis wynagrodzenia nie podaje okresu, etykieta `hour` jest heurystycznie przypisywana stawkom do 250 PLN, a `month` wyższym stawkom. Oryginalny tekst pozostaje widoczny; odznacz filtr stawki, jeśli chcesz zobaczyć także oferty bez widełek.
-- Manifest jest gotowy do instalacji jako aplikacja webowa, ale projekt **nie zawiera service workera ani obsługi offline**.
+- Kandydat nie zakłada konta.
+- Master CV nie jest wysyłane do backendu ani do API AI.
+- Filtry i zapisane oferty są trzymane w `localStorage` przeglądarki.
+- Klucze providerów są używane wyłącznie po stronie backendu.
+- Błędy providerów nie zawierają pełnych URL-i z parametrami uwierzytelniającymi.
+- ePraca/CBOP jest domyślnie wyłączone i ma trwały throttle nawet po wpisaniu partnera.
+- Linki są normalizowane, a parametry śledzące typu `utm_*` są usuwane przy deduplikacji.
 
-## Dostawcy ofert
-
-Interfejs `BaseJobProvider` znajduje się w `backend/app/providers/base.py`: asynchroniczne `fetch_jobs()` zwraca rekordy `RawJob`. `JoobleProvider` działa po ustawieniu `JOOBLE_API_KEY` w środowisku serwera. `MockPLProvider` jest dostępny tylko bez klucza i tylko gdy demo nie jest wyłączone. Import Jooble rotuje po aktywnych parach hasło–lokalizacja: domyślnie 5 haseł (`praca`, `student`, `bez doświadczenia`, `dorywcza`, `weekend`) i 9 lokalizacji, w tym zapytanie ogólnopolskie. `JOOBLE_KEYWORDS` i `JOOBLE_LOCATIONS` to listy rozdzielone przecinkami. Usuń starsze nadpisania tych ustawień z własnego `.env`, jeśli chcesz użyć rozszerzonych domyślnych wartości. `JOOBLE_REQUESTS_PER_REFRESH` ogranicza partię do 20 zapytań (do 400 surowych wyników), a `JOOBLE_DAILY_REQUEST_LIMIT` określa lokalny budżet. Ręczne odświeżenia kontynuują zapisane strony, pomijając zakończone wyszukiwania.
-
-Przy imporcie aplikacja w pierwszej kolejności odczytuje stawkę z pola wynagrodzenia Jooble, a w razie potrzeby szuka waluty lub wzmianki o stawce w tytule i fragmencie opisu. Typ zatrudnienia i data aktualizacji Jooble są zapisywane, jeśli źródło je poda. Duplikaty są scalane według identyfikatora Jooble, adresu ogłoszenia lub znormalizowanego tytułu, firmy i miasta. Poprzednie hashe z zapisanych i odrzuconych ofert pozostają skuteczne.
-
-Po udanej partii Jooble JobSwipe usuwa oferty niewidziane przez `JOB_MAX_AGE_DAYS` dni (domyślnie 21) lub takie, których ostatnia aktualizacja według Jooble jest starsza niż 45 dni. Nie sprawdza, czy link na stronie źródłowej nadal działa. Nieudana partia nie uruchamia usuwania nieaktywnych ofert. W talii nowsze oferty mają pierwszeństwo.
-
-Oficjalna dokumentacja podaje darmowy limit 100 zapytań dziennie na klucz dla danego kraju, resetowany o północy UTC; JobSwipe domyślnie zatrzymuje się przy 90, pozostawiając bufor dla innych użyć klucza. Odpowiedź HTTP 429 wstrzymuje import do resetu. Pozostały limit raportowany przez aplikację dotyczy wyłącznie lokalnej bazy i może nie uwzględniać innych aplikacji używających tego samego klucza.
-
-Adapter domyślnie wysyła zapytania do polskiego endpointu `POST https://pl.jooble.org/api/{api_Key}` zgodnie z formatem żądania opisanym w dokumentacji REST Jooble. Jeśli w starszym `.env` masz ustawione `JOOBLE_API_BASE_URL=https://jooble.org/api`, usuń ten wpis lub zmień adres na `https://pl.jooble.org/api`. Zmienna nadal pozwala wskazać inny adres podany przez Jooble dla danego klucza. Testy integracji korzystają z `httpx.MockTransport`, bez prawdziwego klucza.
-
-- [Oficjalna dokumentacja REST API Jooble](https://help.jooble.org/en/support/solutions/articles/60001448238-rest-api-documentation)
-- [Oficjalny przewodnik podłączenia REST API Jooble](https://help.jooble.org/en/support/solutions/articles/60000922689-how-to-connect-to-the-jooble-rest-api)
-
-## Struktura
+## Struktura repozytorium
 
 ```text
-backend/app/       FastAPI, modele, cleaner, SQLite i dostawcy ofert
-backend/seed.py    ręczne odświeżenie bazy
-backend/tests/     testy parsera i API
-frontend/src/      React, deck, filtry, zapisane oferty, prywatny stan i prompt
-frontend/public/   manifest PWA-ready oraz ikony SVG i PNG (192/512)
-docker-compose.yml lokalny stack z trwałym wolumenem SQLite
+backend/app/            FastAPI, modele, cleaner, SQLite, providerzy
+backend/tests/          testy backendu i integracji z mockami
+backend/seed.py         ręczny import/seed bazy
+frontend/src/           React, talia, filtry, listy, storage, prompt CV
+frontend/public/        manifest i ikony PWA-ready
+docs/                   architektura, integracje i deployment
+docker-compose.yml      lokalny stack developerski
+docker-compose.deploy.yml  overlay deploymentowy w przygotowaniu
 ```
+
+## Ograniczenia
+
+- Reguły tagów są heurystyką tekstową, nie gwarancją prawdziwości ogłoszenia.
+- Adzuna zwraca jedynie fragment opisu i nie podaje jednoznacznego okresu wynagrodzenia.
+- ePraca/CBOP wymaga formalnej autoryzacji partnera.
+- SQLite jest dobrym wyborem dla pojedynczej instancji, ale docelowo może zostać zastąpiony PostgreSQL przy skalowaniu.
+- Manifest jest przygotowany pod PWA, ale aplikacja nie ma jeszcze service workera ani pełnego trybu offline.
+
+## Licencja
 
 Projekt jest udostępniony na licencji MIT. Zasady wkładu opisuje [CONTRIBUTING.md](CONTRIBUTING.md).
