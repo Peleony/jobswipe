@@ -1,0 +1,109 @@
+# Baza SQLite wymaga trwałego dysku — inaczej dane znikną przy restarcie poda.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jobswipe-data
+  namespace: jobswipe
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Konfiguracja nietajna aplikacji.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: jobswipe
+data:
+  DEMO_DATA: "auto"
+  JOB_MAX_AGE_DAYS: "21"
+  EPRACA_ENABLED: "false"
+  CORS_ORIGINS: "http://localhost,http://localhost:8080"
+---
+# Klucze API — nigdy nie commitujemy prawdziwych wartości!
+# Wypełniasz je lokalnie komendą kubectl (patrz README) lub zostawiasz puste —
+# wtedy integracje są wyłączone i działa demo-data.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backend-secrets
+  namespace: jobswipe
+type: Opaque
+stringData:
+  JOOBLE_API_KEY: ""
+  ADZUNA_APP_ID: ""
+  ADZUNA_APP_KEY: ""
+  EPRACA_PARTNER: ""
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: jobswipe
+  labels:
+    app: backend
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # SQLite + RWO volume: nie da się rolling-update z dwoma podami
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: jobswipe-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secrets
+          env:
+            - name: DATABASE_PATH
+              value: /app/data/jobswipe.db
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: jobswipe-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend  # ta nazwa = hostname, pod którym nginx frontendu szuka API
+  namespace: jobswipe
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 8000
+      targetPort: 8000
